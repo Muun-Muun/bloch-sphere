@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bloch Sphere Simulator</title>
+<style>
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: #1a1a24;
+    color: #ffffff;
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+  }
+  .app-container {
+    background: #252533;
+    padding: 30px;
+    border-radius: 12px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+  }
+  .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 5px;
+    width: 600px;
+  }
+  h1 {
+    margin: 0;
+    font-size: 24px;
+    font-weight: 600;
+  }
+  .creator {
+    width: 600px;
+    text-align: right;
+    font-size: 14px;
+    color: #9aa;
+    margin-bottom: 15px;
+    font-style: italic;
+  }
+  .state-info {
+    font-size: 18px;
+    background: #1a1a24;
+    padding: 8px 16px;
+    border-radius: 8px;
+    border: 1px solid #3a3a4d;
+    font-family: monospace;
+  }
+  #canvas-container {
+    width: 600px;
+    height: 500px;
+    background: radial-gradient(circle, #2a2a3b 0%, #1a1a24 100%);
+    border-radius: 10px;
+    overflow: hidden;
+    position: relative;
+    border: 1px solid #3a3a4d;
+    cursor: grab;
+  }
+  #canvas-container:active {
+    cursor: grabbing;
+  }
+  .controls {
+    margin-top: 25px;
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+    width: 600px;
+  }
+  button {
+    padding: 14px;
+    background: #3a3a4d;
+    border: none;
+    color: white;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 16px;
+    font-weight: bold;
+    transition: all 0.2s;
+    box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+  }
+  button:hover {
+    background: #4a4a5d;
+    transform: translateY(-2px);
+  }
+  button:active {
+    transform: translateY(0);
+  }
+  button.reset {
+    grid-column: span 2;
+    background: #3d5a80;
+  }
+  button.reset:hover {
+    background: #4c6f9e;
+  }
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+</head>
+<body>
+
+<div class="app-container">
+  <div class="header">
+    <h1>Bloch Sphere Simulator</h1>
+    <div class="state-info" id="state-display">State |ψ⟩: |0⟩</div>
+  </div>
+  <div class="creator">Created by: Yun-Jung Kim</div>
+
+  <div id="canvas-container" title="Drag to rotate"></div>
+
+  <div class="controls">
+    <button onclick="applyGate('H')">H (Hadamard)</button>
+    <button onclick="applyGate('X')">X (NOT)</button>
+    <button onclick="applyGate('Y')">Y Gate</button>
+    <button onclick="applyGate('Z')">Z Gate</button>
+    <button onclick="applyGate('S')">S (Phase)</button>
+    <button onclick="applyGate('T')">T (π/8)</button>
+    <button class="reset" onclick="resetState()">Reset</button>
+  </div>
+</div>
+
+<script>
+  class Complex {
+    constructor(re, im = 0) {
+      this.re = re;
+      this.im = im;
+    }
+    add(other) { return new Complex(this.re + other.re, this.im + other.im); }
+    mul(other) { return new Complex(this.re * other.re - this.im * other.im, this.re * other.im + this.im * other.re); }
+    div(scalar) { return new Complex(this.re / scalar, this.im / scalar); }
+    magSq() { return this.re * this.re + this.im * this.im; }
+  }
+  const complex = (re, im) => new Complex(re, im);
+
+  let state = [complex(1, 0), complex(0, 0)];
+
+  const invSqrt2 = 1 / Math.sqrt(2);
+  const gates = {
+    'X': [[complex(0,0), complex(1,0)], [complex(1,0), complex(0,0)]],
+    'Y': [[complex(0,0), complex(0,-1)], [complex(0,1), complex(0,0)]],
+    'Z': [[complex(1,0), complex(0,0)], [complex(0,0), complex(-1,0)]],
+    'H': [[complex(invSqrt2,0), complex(invSqrt2,0)], [complex(invSqrt2,0), complex(-invSqrt2,0)]],
+    'S': [[complex(1,0), complex(0,0)], [complex(0,0), complex(0,1)]],
+    'T': [[complex(1,0), complex(0,0)], [complex(0,0), complex(Math.cos(Math.PI/4), Math.sin(Math.PI/4))]]
+  };
+
+  function multiply(matrix, vector) {
+    return [
+      matrix[0][0].mul(vector[0]).add(matrix[0][1].mul(vector[1])),
+      matrix[1][0].mul(vector[0]).add(matrix[1][1].mul(vector[1]))
+    ];
+  }
+
+  function getBlochVector(st) {
+    const a = st[0];
+    const b = st[1];
+    
+    const px = 2 * (a.re * b.re + a.im * b.im);
+    const py = 2 * (a.re * b.im - a.im * b.re);
+    const pz = Math.pow(a.re, 2) + Math.pow(a.im, 2) - Math.pow(b.re, 2) - Math.pow(b.im, 2);
+    
+    return new THREE.Vector3(px, pz, py);
+  }
+
+  const container = document.getElementById('canvas-container');
+  const scene = new THREE.Scene();
+  
+  const camera = new THREE.PerspectiveCamera(40, container.clientWidth / container.clientHeight, 0.1, 100);
+  camera.position.set(3, 2, 4);
+  camera.lookAt(0, 0, 0);
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setSize(container.clientWidth, container.clientHeight);
+  renderer.setPixelRatio(window.devicePixelRatio);
+  container.appendChild(renderer.domElement);
+
+  // Add OrbitControls for mouse interaction
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.05;
+  controls.enablePan = false;
+  controls.minDistance = 2;
+  controls.maxDistance = 10;
+
+  const geometry = new THREE.SphereGeometry(1, 32, 32);
+  const material = new THREE.MeshBasicMaterial({ color: 0x8888aa, wireframe: true, transparent: true, opacity: 0.15 });
+  const sphere = new THREE.Mesh(geometry, material);
+  scene.add(sphere);
+
+  const equatorGeo = new THREE.RingGeometry(0.99, 1.01, 64);
+  const equatorMat = new THREE.MeshBasicMaterial({ color: 0x555577, side: THREE.DoubleSide });
+  const equator = new THREE.Mesh(equatorGeo, equatorMat);
+  equator.rotation.x = Math.PI / 2;
+  scene.add(equator);
+
+  const origin = new THREE.Vector3(0, 0, 0);
+  const axisLength = 1.3;
+  scene.add(new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), origin, axisLength, 0xff5555, 0.1, 0.05));
+  scene.add(new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), origin, axisLength, 0x55ff55, 0.1, 0.05));
+  scene.add(new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), origin, axisLength, 0x5555ff, 0.1, 0.05));
+
+  function createLabel(text, position, color="white") {
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    canvas.width = 128;
+    canvas.height = 64;
+    context.font = "Bold 36px Arial";
+    context.fillStyle = color;
+    context.textAlign = "center";
+    context.fillText(text, 64, 40);
+    const texture = new THREE.CanvasTexture(canvas);
+    const spriteMaterial = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false });
+    const sprite = new THREE.Sprite(spriteMaterial);
+    sprite.position.copy(position);
+    sprite.scale.set(0.6, 0.3, 1);
+    return sprite;
+  }
+
+  scene.add(createLabel("|0⟩", new THREE.Vector3(0, 1.45, 0)));
+  scene.add(createLabel("|1⟩", new THREE.Vector3(0, -1.45, 0)));
+  scene.add(createLabel("|+⟩", new THREE.Vector3(1.45, 0, 0)));
+  scene.add(createLabel("|-⟩", new THREE.Vector3(-1.45, 0, 0)));
+  scene.add(createLabel("|+i⟩", new THREE.Vector3(0, 0, 1.45)));
+  scene.add(createLabel("|-i⟩", new THREE.Vector3(0, 0, -1.45)));
+
+  let currentDirection = new THREE.Vector3(0, 1, 0);
+  const stateArrow = new THREE.ArrowHelper(currentDirection, origin, 1, 0xffffff, 0.2, 0.15);
+  scene.add(stateArrow);
+
+  let targetDirection = new THREE.Vector3(0, 1, 0);
+  let isAnimating = false;
+  let animProgress = 0;
+  let startDirection = new THREE.Vector3(0, 1, 0);
+
+  function updateDisplay(x, y, z) {
+    let text = "State |ψ⟩: Superposition";
+    if (y > 0.99) text = "State |ψ⟩: |0⟩";
+    else if (y < -0.99) text = "State |ψ⟩: |1⟩";
+    else if (x > 0.99) text = "State |ψ⟩: |+⟩";
+    else if (x < -0.99) text = "State |ψ⟩: |-⟩";
+    else if (z > 0.99) text = "State |ψ⟩: |+i⟩";
+    else if (z < -0.99) text = "State |ψ⟩: |-i⟩";
+    document.getElementById('state-display').innerText = text;
+  }
+
+  window.applyGate = function(gateName) {
+    if (isAnimating) return;
+    
+    try {
+      const gate = gates[gateName];
+      state = multiply(gate, state);
+      
+      const normSq = state[0].magSq() + state[1].magSq();
+      const norm = Math.sqrt(normSq);
+      state[0] = state[0].div(norm);
+      state[1] = state[1].div(norm);
+
+      targetDirection = getBlochVector(state);
+      startDirection = currentDirection.clone();
+      
+      if (startDirection.distanceTo(targetDirection) > 1.99) {
+        startDirection.x += 0.01;
+        startDirection.z += 0.01;
+        startDirection.normalize();
+      }
+
+      isAnimating = true;
+      animProgress = 0;
+    } catch (e) {
+      console.error("Gate calculation error:", e);
+      alert("An error occurred during calculation.\n" + e.message);
+    }
+  };
+
+  window.resetState = function() {
+    if (isAnimating) return;
+    state = [complex(1, 0), complex(0, 0)];
+    targetDirection = new THREE.Vector3(0, 1, 0);
+    startDirection = currentDirection.clone();
+    isAnimating = true;
+    animProgress = 0;
+    updateDisplay(0, 1, 0);
+  };
+
+  function animate() {
+    requestAnimationFrame(animate);
+
+    if (isAnimating) {
+      animProgress += 0.02; // Slower animation speed
+      if (animProgress >= 1) {
+        animProgress = 1;
+        isAnimating = false;
+        currentDirection.copy(targetDirection);
+        stateArrow.setDirection(currentDirection);
+        updateDisplay(targetDirection.x, targetDirection.y, targetDirection.z);
+      } else {
+        const easeOut = 1 - Math.pow(1 - animProgress, 3);
+        const tempDir = startDirection.clone().lerp(targetDirection, easeOut).normalize();
+        
+        if (tempDir.lengthSq() > 0) {
+          currentDirection.copy(tempDir);
+          stateArrow.setDirection(currentDirection);
+        }
+      }
+    }
+    
+    // Update OrbitControls
+    controls.update();
+    
+    // Removed continuous auto-rotation
+    // scene.rotation.y += 0.003; 
+
+    renderer.render(scene, camera);
+  }
+
+  animate();
+</script>
+</body>
+</html>
